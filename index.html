@@ -1,0 +1,404 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f4c400'/%3E%3Cpath d='M8 7h16v9H8z' fill='%2311151c'/%3E%3Cpath d='M9 20h4M19 20h4' stroke='%23fff' stroke-width='2.5'/%3E%3C/svg%3E">
+<title>宇都宮ライトライン — ドイツ製LRT リアル路線運転ゲーム</title>
+<meta name="claude:search" content="宇都宮ライトラインをモチーフにした3D電車運転ゲーム。ワンハンドルで加減速し、駅東口の急カーブの速度制限や信号を守りながら停留場に正確に停車する。電車を動かさずに沿線を高速でスライドして見て回る散策モードもある。Three.jsのリアル調グラフィック。tram driving simulator game.">
+<style>
+  :root {
+    --bg: #0b0e14;
+    --glass: rgba(12, 16, 23, 0.80);
+    --border: rgba(255, 255, 255, 0.14);
+    --text: #f3f5f8;
+    --muted: #9ca6b5;
+    --accent: #f4c400;
+    --green: #22c55e;
+    --red: #ef4444;
+    --blue: #38bdf8;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Inter", sans-serif;
+    user-select: none;
+  }
+  #viewport { position: fixed; inset: 0; touch-action: none; }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* Top-left Station & Speed HUD */
+  .hud-top-left {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    left: max(12px, env(safe-area-inset-left));
+    z-index: 12;
+    display: flex; flex-direction: column; gap: 8px;
+    pointer-events: none;
+  }
+  .dash-card {
+    background: var(--glass);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 14px; padding: 10px 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.45);
+    width: 250px;
+  }
+  .eyebrow { font-size: 11px; font-weight: 700; color: var(--accent); }
+  .st-name { font-size: 14px; font-weight: 700; margin-top: 2px; }
+  .dist-row { display: flex; align-items: baseline; justify-content: space-between; margin-top: 4px; }
+  .dist-val { font-size: 23px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .unit { font-size: 11px; color: var(--muted); margin-left: 2px; }
+  .score-val { font-size: 12px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .status-txt { margin-top: 3px; font-size: 11px; color: #cbd5e1; font-weight: 600; }
+
+  /* Mini Route Map (Real GPS Shape!) */
+  .minimap-card {
+    background: var(--glass);
+    backdrop-filter: blur(14px);
+    border: 1px solid var(--border);
+    border-radius: 12px; padding: 6px;
+    width: 148px; height: 96px;
+    pointer-events: none;
+  }
+  #minimap { width: 100%; height: 100%; display: block; }
+
+  /* Top-right Quick Actions */
+  .hud-top-right {
+    position: fixed;
+    top: max(12px, env(safe-area-inset-top));
+    right: max(12px, env(safe-area-inset-right));
+    z-index: 20;
+    display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px;
+    max-width: 48vw;
+  }
+
+  /* Feedback Toast */
+  .feedback-banner {
+    position: fixed; top: 18%; left: 50%; transform: translateX(-50%) scale(0.92);
+    z-index: 25; padding: 12px 24px; border-radius: 16px;
+    background: rgba(12,16,23,0.90); border: 2px solid var(--accent);
+    box-shadow: 0 18px 44px rgba(0,0,0,0.65);
+    text-align: center; opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease, transform 0.25s ease;
+  }
+  .feedback-banner.show { opacity: 1; transform: translateX(-50%) scale(1); }
+  .fb-title { font-size: 22px; font-weight: 800; color: var(--accent); }
+  .fb-sub { font-size: 12px; color: #e2e8f0; margin-top: 2px; }
+  .fb-grid {
+    display: grid; grid-template-columns: repeat(2, auto); gap: 4px 14px;
+    margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255,255,255,0.14);
+    font-size: 11px; color: #cbd5e1; text-align: left;
+  }
+  .fb-grid b { color: #f8fafc; }
+  .sig-alert {
+    display: flex; align-items: center; gap: 8px; margin-top: 6px;
+    padding: 5px 8px; border-radius: 10px;
+    background: rgba(15,23,42,0.72); border: 1px solid rgba(255,255,255,0.12);
+    font-size: 11px; font-weight: 700; color: #e2e8f0;
+  }
+  .sig-dot {
+    width: 11px; height: 11px; border-radius: 50%; flex: none;
+    background: #22c55e; box-shadow: 0 0 8px #22c55e;
+  }
+  .sig-dot.yellow { background: #facc15; box-shadow: 0 0 8px #facc15; }
+  .sig-dot.red { background: #ef4444; box-shadow: 0 0 10px #ef4444; animation: sigPulse 0.65s infinite alternate; }
+  @keyframes sigPulse { from { opacity: 0.65; } to { opacity: 1; } }
+  .limit-badge {
+    margin-left: auto; padding: 1px 6px; border-radius: 999px;
+    border: 2px solid #ef4444; background: #fff; color: #111827;
+    font-size: 10px; font-weight: 900; line-height: 1.25;
+  }
+  .limit-badge.warn { background: #ef4444; color: #fff; }
+  .lim-row { display: none; align-items: center; gap: 9px; margin-top: 6px; padding: 5px 8px; border-radius: 10px; background: #f4c400; color: #15171a; font-size: 12px; font-weight: 700; line-height: 1.3; }
+  .lim-row b { flex: none; min-width: 32px; padding: 3px 5px; border: 2px solid #15171a; border-radius: 4px; background: #fff; font-size: 18px; line-height: 1; text-align: center; font-variant-numeric: tabular-nums; }
+  .lim-row.in { background: #fff; }
+  .lim-row.over { background: #dc2626; color: #fff; } .lim-row.over b { color: #dc2626; }
+  .speed-read.over { color: #ef4444 !important; }
+
+  /* Dual Realistic Levers: LEFT = Mascon Power, RIGHT = Brake Lever */
+  .lever-panel {
+    position: fixed;
+    bottom: max(14px, env(safe-area-inset-bottom));
+    right: max(14px, env(safe-area-inset-right));
+    z-index: 16;
+    background: var(--glass);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 10px 14px 14px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    width: 96px;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.55);
+  }
+  .lever-title { font-size: 10px; font-weight: 700; letter-spacing: 0.05em; color: var(--muted); }
+  .lever-readout { font-size: 17px; font-weight: 800; color: #fff; font-variant-numeric: tabular-nums; }
+  .lever-readout.pwr { color: #4ade80; }
+  .lever-readout.brk { color: #facc15; }
+  .lever-readout.eb  { color: #f87171; }
+  .lever-zone { font-size: 9px; font-weight: 700; color: rgba(255,255,255,0.62); letter-spacing: 0.04em; }
+
+  /* Single Continuous Vertical One-Handle Track (Top=Brake, Center=N, Bottom=Accel) */
+  .lever-track {
+    position: relative;
+    width: 24px;
+    height: 230px;
+    background: linear-gradient(180deg, rgba(239,68,68,0.55) 0%, rgba(250,204,21,0.38) 44%, rgba(255,255,255,0.45) 55.5%, rgba(74,222,128,0.45) 100%);
+    border-radius: 12px;
+    border: 1px solid rgba(255,255,255,0.24);
+    cursor: pointer;
+    touch-action: none;
+  }
+  .lever-ticks {
+    position: absolute; inset: 10px -28px 10px auto;
+    right: 30px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    pointer-events: none;
+    font-size: 9px; font-weight: 800; color: rgba(255,255,255,0.75);
+    text-align: right;
+  }
+  .lever-ticks span.n-tick { color: #fff; font-weight: 900; }
+  .lever-ticks span.eb-tick { color: #fca5a5; }
+  .lever-ticks span.p-tick { color: #86efac; }
+  .lever-knob {
+    position: absolute; left: 50%; transform: translate(-50%, -50%);
+    width: 48px; height: 26px;
+    border-radius: 8px;
+    background: linear-gradient(180deg, #4b5563 0%, #1f2937 100%);
+    border: 2px solid #9ca3af;
+    box-shadow: 0 5px 14px rgba(0,0,0,0.6), inset 0 1px 1px rgba(255,255,255,0.35);
+    pointer-events: none;
+    transition: top 0.08s ease;
+  }
+  .lever-panel.left .lever-knob.active  { background: linear-gradient(180deg, #22c55e, #15803d); border-color: #bbf7d0; }
+  .lever-panel.right .lever-knob.active { background: linear-gradient(180deg, #facc15, #b45309); border-color: #fef08a; }
+  .lever-panel.right .lever-knob.eb     { background: linear-gradient(180deg, #ef4444, #991b1b); border-color: #fecaca; }
+
+  /* Center Bottom Speedometer + Camera + Doors + Horn */
+  .center-dock {
+    position: fixed;
+    left: 50%; bottom: max(14px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    z-index: 15;
+    background: var(--glass);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 8px 12px;
+    display: flex; flex-direction: column; align-items: center; gap: 6px;
+    max-width: calc(100vw - 196px);
+    box-shadow: 0 16px 40px rgba(0,0,0,0.55);
+  }
+  .center-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px; }
+  .speed-read {
+    font-size: 28px; font-weight: 800; color: var(--blue); line-height: 1; font-variant-numeric: tabular-nums;
+  }
+  button.ui-btn {
+    appearance: none; border: 1px solid rgba(255,255,255,0.16);
+    background: rgba(255,255,255,0.06); color: var(--text);
+    font: 600 11px/1 system-ui, sans-serif;
+    padding: 7px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+  }
+  button.ui-btn:active { transform: scale(0.95); }
+  button.ui-btn.active { background: rgba(244,196,0,0.24); border-color: var(--accent); color: #fff6cc; }
+  button.icon-btn { background: var(--glass); backdrop-filter: blur(12px); }
+  button.icon-btn.active { background: rgba(74,60,6,0.88); }
+  button.swatch { width: 20px; height: 20px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.3); padding: 0; cursor: pointer; }
+  button.swatch.active { border-color: #fff; box-shadow: 0 0 0 2px var(--accent); }
+
+  @media (max-width: 640px) {
+    .dash-card { width: 188px; padding: 8px 10px; }
+    .minimap-card { width: 118px; height: 74px; }
+    .lever-panel { width: 66px; padding: 8px 6px 10px; }
+    .lever-track { height: 132px; }
+    .lever-knob { width: 42px; height: 22px; }
+    .center-dock { max-width: calc(100vw - 166px); padding: 6px 8px; }
+    .speed-read { font-size: 22px; }
+  }
+  /* 散策モード */
+  .walk-panel { display: none; }
+  body.walk .hud-top-left .dash-card, body.walk .lever-panel, body.walk .center-dock, body.walk #btn-walk, body.walk #btn-dir, body.walk #btn-lights { display: none; }
+  body.walk .walk-panel {
+    position: fixed; z-index: 18; left: 50%; transform: translateX(-50%); bottom: max(12px, env(safe-area-inset-bottom));
+    width: min(860px, calc(100vw - 20px)); padding: 10px 14px 12px; display: grid; gap: 6px;
+    background: rgba(12,16,23,0.88); border: 1px solid var(--border); border-radius: 16px; backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+  }
+  .walk-panel .row { display: flex; flex-wrap: wrap; gap: 7px; align-items: center; }
+  .walk-head { flex: 1 1 200px; min-width: 0; }
+  #walk-place { font-size: 17px; font-weight: 800; line-height: 1.3; }
+  #walk-sub { font-size: 13px; color: #cbd5e1; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .walk-panel button, .walk-panel select {
+    min-height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid rgba(255,255,255,0.2);
+    background: #262c36; color: #f3f5f8; font: 700 13px/1 inherit; font-family: inherit; cursor: pointer; white-space: nowrap;
+  }
+  .walk-panel select { font-size: 16px; flex: 1 1 170px; min-width: 0; }
+  .walk-panel button[aria-pressed="true"], .walk-panel .go { background: var(--accent); border-color: var(--accent); color: #15171a; }
+  .walk-panel :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  .walk-panel .big { flex: 1 1 96px; font-size: 15px; }
+  .walk-slide { position: relative; height: 34px; }
+  #walk-ticks { position: absolute; left: 11px; right: 11px; top: 0; bottom: 0; pointer-events: none; }
+  #walk-ticks i { position: absolute; top: 4px; width: 2px; height: 7px; margin-left: -1px; background: var(--accent); }
+  #walk-range { position: absolute; inset: 0; width: 100%; height: 34px; margin: 0; appearance: none; -webkit-appearance: none; background: none; cursor: grab; touch-action: none; }
+  #walk-range::-webkit-slider-runnable-track { height: 6px; border-radius: 3px; background: #66707f; }
+  #walk-range::-moz-range-track { height: 6px; border-radius: 3px; background: #66707f; }
+  #walk-range::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; margin-top: -8px; border-radius: 50%; background: #fff; border: 5px solid var(--accent); }
+  #walk-range::-moz-range-thumb { width: 12px; height: 12px; border-radius: 50%; background: #fff; border: 5px solid var(--accent); }
+  .walk-seg { display: flex; gap: 4px; align-items: center; font-size: 13px; color: #cbd5e1; }
+  .walk-menu { display: none; gap: 9px; } .walk-panel.open .walk-menu { display: grid; }
+  .walk-panel .fill { flex: 1 1 0; }
+  .walk-ctl { display: flex; gap: 8px 16px; justify-content: space-between; }
+  #walk-text { width: 100%; font-size: 16px; padding: 8px; border-radius: 8px; border: 0; }
+  .walk-head { flex-basis: 150px; }
+  .walk-panel .big { flex: 0 0 82px; padding: 0 6px; font-size: 14px; }
+  @media (max-width: 800px) {
+    .walk-ctl { flex-direction: column; } .walk-ctl > .walk-seg { width: 100%; } .kmh { display: none; }
+    .walk-panel button { padding: 0 8px; } #walk-place { font-size: 15px; }
+    #walk-speeds, #walk-speeds button, #walk-views button { flex: 1 1 0; min-width: 0; padding: 0 2px; } .walk-panel .big { flex-basis: 74px; }
+  }
+  .map-credit { position: fixed; left: 8px; bottom: 3px; z-index: 5; font-size: 10px; color: #fff; text-shadow: 0 0 3px #000, 0 0 2px #000; pointer-events: none; }
+  body.walk .map-credit { top: 0; bottom: auto; }
+  @media (max-height: 460px) and (orientation: landscape) {
+    .lever-panel { padding: 6px 6px 8px; gap: 3px; } .lever-title { display: none; } .lever-track { height: 158px; } .lever-ticks span { font-size: 9px; }
+    .hud-top-left { transform: scale(0.8); transform-origin: top left; } body.walk .hud-top-left { display: none; }
+    .walk-panel button, .walk-panel select { min-height: 34px; } .walk-slide { height: 28px; }
+  }
+  /* 起動画面 */
+  .boot { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 24px; color: var(--text);
+    background: radial-gradient(120% 90% at 50% 112%, #5b4636 0%, #2a2f45 34%, #121828 66%, #0a0d15 100%); transition: opacity 0.7s ease; }
+  .boot.out { opacity: 0; pointer-events: none; }
+  .boot-in { width: min(520px, 100%); }
+  .boot-eye { font-size: 13px; font-weight: 700; color: var(--accent); }
+  .boot h1 { margin: 6px 0 34px; font-size: clamp(24px, 6vw, 36px); line-height: 1.25; font-weight: 800; }
+  .boot-track { position: relative; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); }
+  #boot-bar { position: absolute; inset: 0; border-radius: 2px; background: var(--accent); transform: scaleX(0); transform-origin: left; transition: transform 0.45s ease-out; }
+  #boot-tram { position: absolute; left: 0; bottom: 5px; width: 78px; margin-left: -70px; transition: left 0.45s ease-out; }
+  .boot-row { display: flex; justify-content: space-between; gap: 16px; margin-top: 12px; font-size: 13px; color: #cbd5e1; }
+  #boot-pct { font-weight: 700; font-variant-numeric: tabular-nums; }
+  .boot.err .boot-track { visibility: hidden; }
+  @media (prefers-reduced-motion: reduce) { .boot, #boot-bar, #boot-tram { transition: none; } }
+</style>
+</head>
+<body>
+  <div class="boot" id="boot">
+    <div class="boot-in">
+      <div class="boot-eye">宇都宮駅東口 → 芳賀・高根沢工業団地 14.5km</div>
+      <h1>宇都宮ライトライン</h1>
+      <div class="boot-track" id="boot-track" role="progressbar" aria-label="読み込み" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <div id="boot-bar"></div>
+        <svg id="boot-tram" viewBox="0 0 78 15" aria-hidden="true"><path d="M1 13V3.5Q1 2 2.5 2H66q5 0 8 5l3 6z" fill="#f4c400"/><path d="M3 4h63q4 0 6 4H3z" fill="#11151c"/><path d="M26 2v11M50 2v11" stroke="#2b2f36" stroke-width="1.6"/><path d="M36 2l3-2 4 0" stroke="#cbd5e1" fill="none"/></svg>
+      </div>
+      <div class="boot-row"><span id="boot-label" role="status">準備中</span><span id="boot-pct">0%</span></div>
+    </div>
+  </div>
+  <div id="viewport"></div>
+
+  <!-- Top-left HUD & Real GPS Minimap -->
+  <div class="hud-top-left">
+    <div class="dash-card">
+      <div class="eyebrow"><span id="road-name">宇都宮駅東口</span></div>
+      <div class="st-name" id="next-station">02 東宿郷</div>
+      <div class="dist-row">
+        <div><span class="dist-val" id="dist-val">40</span><span class="unit">m</span></div>
+        <div class="score-val" id="score-val">0 pts</div>
+      </div>
+      <div class="status-txt" id="mission-status">右のレバーを下に動かして発車！</div>
+      <div class="sig-alert" id="sig-alert">
+        <span class="sig-dot" id="sig-dot"></span>
+        <span id="sig-txt">次信号: 青</span>
+        <span class="limit-badge" id="limit-badge" style="display:none;">30</span>
+      </div>
+      <div class="lim-row" id="lim-row"><b id="lim-num">15</b><span id="lim-txt"></span></div>
+    </div>
+    <div class="minimap-card">
+      <canvas id="minimap" width="296" height="192"></canvas>
+    </div>
+  </div>
+
+  <!-- Top-right quick controls -->
+  <div class="hud-top-right">
+    <button type="button" class="ui-btn icon-btn active" id="btn-sound">音ON</button>
+    <button type="button" class="ui-btn icon-btn" id="btn-env">雨上がり</button>
+    <button type="button" class="ui-btn icon-btn" id="btn-quality">画質 自動</button>
+    <button type="button" class="ui-btn icon-btn active" id="btn-lights">ライト</button>
+    <button type="button" class="ui-btn icon-btn" id="btn-walk">街を散策</button>
+    <button type="button" class="ui-btn icon-btn" id="btn-dir">折返し</button>
+  </div>
+
+  <!-- 散策モードの操作盤 -->
+  <div class="walk-panel" id="walk-panel" role="region" aria-label="散策モード">
+    <div class="row">
+      <div class="walk-head"><div id="walk-place"></div><div id="walk-sub"></div></div>
+      <button type="button" id="walk-more" aria-expanded="false" aria-controls="walk-menu">メニュー</button>
+      <button type="button" id="walk-exit">終える</button>
+    </div>
+    <div class="walk-menu" id="walk-menu">
+      <div class="row">
+        <select id="walk-jump" aria-label="駅・見どころへ移動"></select>
+        <button type="button" id="walk-prev">前の駅</button>
+        <button type="button" id="walk-next">次の駅</button>
+      </div>
+      <div class="row">
+        <button type="button" class="fill" id="walk-turn">後ろを向く</button>
+        <button type="button" class="fill" id="walk-copy">場所をコピー</button>
+        <button type="button" class="fill" id="walk-drive">ここから運転</button>
+      </div>
+      <input id="walk-text" type="text" readonly hidden aria-label="コピー用の文">
+    </div>
+    <div class="walk-slide"><div id="walk-ticks"></div><input type="range" id="walk-range" min="5" max="14555" step="1" value="30" aria-label="沿線の位置"></div>
+    <div class="walk-ctl">
+      <div class="walk-seg"><button type="button" class="big" id="walk-back">◀ 戻る</button><button type="button" class="big" id="walk-fwd">進む ▶</button><span id="walk-speeds" class="walk-seg" role="group" aria-label="スライドの速さ 時速"></span><span class="kmh">km/h</span></div>
+      <div class="walk-seg" id="walk-views" role="group" aria-label="視点"></div>
+    </div>
+  </div>
+
+  <div class="map-credit">地図データ © OpenStreetMap contributors, Overture Maps</div>
+
+  <div class="feedback-banner" id="feedback">
+    <div class="fb-title" id="fb-title">PERFECT!</div>
+    <div class="fb-sub" id="fb-sub">誤差 0.2m +500 pts</div>
+    <div class="fb-grid" id="fb-grid" style="display:none;"></div>
+  </div>
+
+  <!-- UNIFIED ONE-HANDLE MASCON (Top=Brake, Center=N, Bottom=Accel) -->
+  <div class="lever-panel">
+    <div class="lever-title">ワンハンドル</div>
+    <div class="lever-readout brk" id="notch-readout">B2</div>
+    <div class="lever-zone" style="color:#fca5a5;">▲ ブレーキ</div>
+    <div class="lever-track" id="handle-track">
+      <div class="lever-ticks">
+        <span class="eb-tick">EB</span><span>B4</span><span>B3</span><span>B2</span><span>B1</span>
+        <span class="n-tick">N</span>
+        <span class="p-tick">P1</span><span class="p-tick">P2</span><span class="p-tick">P3</span><span class="p-tick">P4</span>
+      </div>
+      <div class="lever-knob active" id="handle-knob" style="top:34%"></div>
+    </div>
+    <div class="lever-zone" style="color:#86efac;">▼ アクセル</div>
+  </div>
+
+  <!-- CENTER DOCK: Speed, Doors, Horn, Camera, German Tram Liveries -->
+  <div class="center-dock">
+    <div class="center-row">
+      <span class="speed-read" id="speed-val">0</span><span class="unit">km/h</span>
+      <button type="button" class="ui-btn" id="btn-doors">ドア</button>
+      <button type="button" class="ui-btn" id="btn-horn">警笛</button>
+      <button type="button" class="ui-btn" id="btn-eb-quick" style="border-color:#ef4444;color:#fecaca;">非常EB</button>
+    </div>
+    <div class="center-row" id="cam-group">
+      <button type="button" class="ui-btn active" data-cam="chase">追従</button>
+      <button type="button" class="ui-btn" data-cam="cab">運転台</button>
+      <button type="button" class="ui-btn" data-cam="hero">斜め</button>
+      <button type="button" class="ui-btn" data-cam="aerial">俯瞰</button>
+    </div>
+    <div class="center-row" id="color-group"></div>
+  </div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/DRACOLoader.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+<script src="js/assets.js"></script>
+<script src="js/route-data.js"></script>
+<script src="js/sound-data.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
